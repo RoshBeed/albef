@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALBEF: letting the words look at the photo</title>
+<style>
+:root { --photo:#f4a582; --caption:#92c5de; --main:#b2182b; --other:#2166ac; --ink:#222; --soft:#666; --line:#ddd; color-scheme:light; }
+* { box-sizing:border-box; }
+body { margin:0 auto; max-width:1040px; padding:24px 16px 48px; font:16px/1.5 system-ui, sans-serif; color:var(--ink); background:#fff; }
+h1 { font-size:26px; line-height:1.2; margin:0 0 4px; }
+h2 { font-size:17px; margin:0 0 8px; }
+p { margin:0 0 12px; }
+a { color:var(--main); }
+.soft { color:var(--soft); font-size:14px; }
+main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:32px; margin-top:20px; }
+@media (max-width:720px) { main { grid-template-columns:minmax(0,1fr); gap:24px; } }
+#drop { display:flex; align-items:center; justify-content:center; min-height:220px; border:2px dashed var(--photo); border-radius:8px; cursor:pointer; text-align:center; padding:12px; }
+#drop.over { background:#fdf0ea; }
+#drop:focus-within { outline:3px solid var(--caption); outline-offset:2px; }
+#drop input { position:absolute; opacity:0; width:1px; height:1px; }
+#frame { position:relative; display:block; width:100%; line-height:0; }
+#frame img, #heat { width:100%; height:100%; display:block; }
+#heat { position:absolute; inset:0; image-rendering:pixelated; }
+#samples { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 0; }
+#samples button, #words button { margin:0; background:#fff; color:var(--ink); border:2px solid var(--line); padding:6px 12px; font-weight:500; }
+#samples button:hover:enabled { border-color:var(--photo); }
+textarea { width:100%; font:inherit; padding:10px; border:2px solid var(--caption); border-radius:8px; resize:vertical; }
+button { font:inherit; font-weight:600; color:#fff; background:var(--main); border:0; border-radius:8px; padding:10px 18px; min-height:44px; margin:8px 0 16px; cursor:pointer; }
+button:disabled { opacity:.45; cursor:default; }
+table { width:100%; border-collapse:collapse; margin-bottom:8px; }
+th { text-align:left; font-size:14px; padding:4px 8px 4px 0; vertical-align:bottom; }
+td { padding:8px 8px 8px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+td.n { width:27%; font-variant-numeric:tabular-nums; }
+tr.on td:first-child { font-weight:600; }
+td button { all:unset; cursor:pointer; }
+td button:focus-visible { outline:3px solid var(--caption); outline-offset:2px; }
+.bar { height:8px; margin-top:4px; background:#eee; border-radius:4px; overflow:hidden; }
+.bar i { display:block; height:100%; }
+#words { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+#words button[aria-pressed=true] { border-color:var(--main); color:var(--main); }
+#guesses { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+#guesses ol { list-style:none; margin:0; padding:0; }
+#guesses li { display:flex; justify-content:space-between; padding:3px 0; font-variant-numeric:tabular-nums; }
+#guesses li.right { font-weight:600; color:var(--main); }
+#status { min-height:24px; }
+#status.bad { color:var(--main); }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<h1>ALBEF: letting the words look at the photo</h1>
+<p>A small ALBEF gives every caption two scores. The <strong>contrastive score</strong> compares one vector for the photo with one for the caption, like CLIP. The <strong>matching score</strong> comes from the fusion encoder, where every word looks at every patch of the photo. ALBEF also trains on a third task, <strong>guessing hidden words</strong>. That's about one word and not the whole caption, so click a word to see its guesses.</p>
+<p id="status" class="soft" role="status"></p>
+<main>
+  <section>
+    <label id="drop">
+      <input id="file" type="file" accept="image/*" disabled>
+      <span id="hint">Choose a photo, or drop one here</span>
+      <span id="frame" hidden><img id="img" alt="Your photo"><canvas id="heat" width="14" height="14"></canvas></span>
+    </label>
+    <p class="soft" style="margin:12px 0 0">Or try one of these, from COCO photos the model never trained on:</p>
+    <div id="samples"></div>
+  </section>
+  <section>
+    <h2><label for="caps">One caption per line</label></h2>
+    <textarea id="caps" rows="3"></textarea>
+    <button id="go" disabled>Score captions</button>
+    <div id="result" hidden>
+      <table>
+        <thead><tr><th>Caption</th><th>Contrastive<br><span class="soft">cosine</span></th><th>Matching<br><span class="soft">chance it fits</span></th></tr></thead>
+        <tbody id="scores"></tbody>
+      </table>
+      <p class="soft">Click a caption to look inside it.</p>
+    </div>
+    <div id="inside" hidden>
+      <h2>What does each word look at?</h2>
+      <div id="words"></div>
+      <p class="soft">Click a word. The darker a patch, the more the word takes from it in the last fusion layer. The word is also hidden, and the model guesses it from the rest of the caption:</p>
+      <div id="guesses" hidden>
+        <div><h2>With the photo</h2><ol id="gphoto"></ol></div>
+        <div><h2>With a blank photo</h2><ol id="gblank"></ol></div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let photo = null, ready = false, turn = 0, samples = [];
+
+function say(text, bad) { $("status").textContent = text; $("status").className = bad ? "bad" : "soft"; }
+
+async function post(url, body) {
+  let r;
+  for (let left = 3; !r; left--) {                // a phone drops requests when it locks or switches app
+    try { r = await fetch(url, { method: "POST", body }); }
+    catch {
+      if (!left) throw new Error("Can't reach the container. Check that it's still running, then reload the page.");
+      await new Promise(done => setTimeout(done, 1000));
+    }
+  }
+  const out = await r.json();
+  if (!r.ok) throw new Error(out.error);
+  return out;
+}
+const ask = (what, body) => post("/api/" + what, JSON.stringify({ photo, ...body }));
+
+async function run(job) {                         // only the newest job may change the page
+  const mine = ++turn;
+  try { await job(() => mine === turn); if (mine === turn) say(""); }
+  catch (e) { if (mine === turn) say(e.message, true); }
+}
+
+function el(tag, props, ...kids) {
+  const x = Object.assign(document.createElement(tag), props);
+  // not append(): some Safari extensions wrap it, and crash when it's given plain text
+  for (const kid of kids) x.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid);
+  return x;
+}
+
+function cell(text, share, color) {
+  const fill = el("i"); fill.style.width = Math.max(0, Math.min(1, share)) * 100 + "%"; fill.style.background = color;
+  return el("td", { className: "n" }, text, el("div", { className: "bar" }, fill));
+}
+
+function clearInside() { $("inside").hidden = $("guesses").hidden = true; $("heat").getContext("2d").clearRect(0, 0, 14, 14); }
+
+async function score(current) {
+  const captions = $("caps").value.split("\n").map(s => s.trim()).filter(Boolean);
+  if (!captions.length) throw new Error("Write at least one caption.");
+  say("Scoring captions…");
+  const out = await ask("compare", { captions });
+  if (!current()) return;
+  clearInside();
+  $("scores").replaceChildren(...out.map(o => {
+    const open = el("button", { type: "button" }, o.text), tr = el("tr", {}, el("td", {}, open),
+      cell(o.itc.toFixed(2), o.itc, "var(--other)"), cell((o.itm * 100).toFixed(o.itm < .1 || o.itm > .9 ? 1 : 0) + "%", o.itm, "var(--main)"));
+    open.onclick = () => run(now => look(now, o.text, tr));
+    return tr;
+  }));
+  $("result").hidden = false;
+  await look(current, out[0].text, $("scores").firstChild);
+}
+
+async function look(current, caption, tr) {
+  const out = await ask("look", { caption });
+  if (!current()) return;
+  clearInside();
+  for (const x of $("scores").children) x.className = x === tr ? "on" : "";
+  $("words").replaceChildren(...out.words.slice(1, -1).map((w, k) => {   // without [CLS] and [SEP]
+    const b = el("button", { type: "button" }, w);
+    b.setAttribute("aria-pressed", "false");
+    b.onclick = () => run(now => word(now, caption, k + 1, w, out.maps[k + 1], b));
+    return b;
+  }));
+  $("inside").hidden = false;
+}
+
+async function word(current, caption, position, w, map, b) {
+  for (const x of $("words").children) x.setAttribute("aria-pressed", x === b);
+  const top = Math.max(...map), g = $("heat").getContext("2d"), px = g.createImageData(14, 14);
+  map.forEach((v, k) => px.data.set([178, 24, 43, 200 * v / top], 4 * k));
+  g.putImageData(px, 0, 0);
+  const out = await ask("guess", { caption, position });
+  if (!current()) return;
+  for (const [id, rows] of [["gphoto", out.photo], ["gblank", out.blank]])
+    $(id).replaceChildren(...rows.map(o => el("li", { className: o.word === w ? "right" : "" }, el("span", {}, o.word), el("span", {}, (o.p * 100).toFixed(1) + "%"))));
+  $("guesses").hidden = false;
+}
+
+function usePhoto(read, captions) {
+  run(async current => {
+    say("Looking at the photo…");
+    const p = await read();
+    if (!current()) return;
+    photo = p.photo;
+    $("img").src = p.preview; $("frame").style.aspectRatio = `${p.w} / ${p.h}`;
+    $("hint").hidden = true; $("frame").hidden = false; $("go").disabled = false;
+    if (captions) $("caps").value = captions.join("\n");
+    clearInside(); $("result").hidden = true;
+    if ($("caps").value.trim()) await score(current);
+  });
+}
+
+const addPhoto = file => { if (file && ready) usePhoto(() => post("/api/photo", file)); };
+$("file").onchange = e => { addPhoto(e.target.files[0]); e.target.value = ""; };
+$("go").onclick = () => run(score);
+$("drop").ondragover = e => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = e => { e.preventDefault(); $("drop").classList.remove("over"); addPhoto(e.dataTransfer.files[0]); };
+
+(async function wait() {
+  let s;
+  try { s = await (await fetch("/api/status")).json(); }
+  catch (e) { say(`Can't reach the container. Check that it's still running. (${e.message})`, true); }
+  try {
+    if (!s) return setTimeout(wait, 2000);
+    if (s.error) { say(s.error, true); return; }
+    if (s.ready) {
+      ready = true; $("file").disabled = false; say("");
+      $("samples").replaceChildren(...s.samples.map((o, k) => el("button", { type: "button",
+        onclick: () => usePhoto(() => post(`/api/sample/${k}`), o.captions) }, o.name)));
+      usePhoto(() => post("/api/sample/0"), s.samples[0].captions);
+      return;
+    }
+    say("The model is loading. The first time, it downloads from Hugging Face. This page will be ready on its own.");
+    setTimeout(wait, 2000);
+  } catch (e) { say(`Something broke on this page: ${e.message}`, true); }
+})();
+</script>
+</body>
+</html>
