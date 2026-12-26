@@ -102,7 +102,7 @@ def inside(read, name, caption, words):
 
 
 def soft_target(model, tokenizer, rows, seed=0, batch=128):
-    """The batch row where the momentum model gives most to a caption that isn't the photo's own."""
+    """The batch row where the momentum model is most torn between the photo's own caption and another one."""
     pick = random.Random(seed).sample(rows, batch)
     names, captions = [n for n, _ in pick], [c[0] for _, c in pick]
     x = tokenizer(captions, padding=True, truncation=True, max_length=30, return_tensors="pt").to(DEV)
@@ -110,7 +110,7 @@ def soft_target(model, tokenizer, rows, seed=0, batch=128):
     t = model.slow.read_captions(x.input_ids, x.attention_mask.bool())[1]
     p = (i @ t.T / model.tau).softmax(-1).cpu()
     label = torch.eye(batch)
-    k = p.masked_fill(label.bool(), 0).max(1).values.argmax().item()
+    k = torch.minimum(p.diagonal(), p.masked_fill(label.bool(), 0).max(1).values).argmax().item()
     order = p[k].argsort(descending=True)[:5].tolist()
     if k not in order:
         order.append(k)
