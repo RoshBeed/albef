@@ -111,7 +111,12 @@ async function run(job) {                         // only the newest job may cha
   catch (e) { if (mine === turn) say(e.message, true); }
 }
 
-const el = (tag, props, ...kids) => { const x = Object.assign(document.createElement(tag), props); x.append(...kids); return x; };
+function el(tag, props, ...kids) {
+  const x = Object.assign(document.createElement(tag), props);
+  // not append(): some Safari extensions wrap it, and crash when it's given plain text
+  for (const kid of kids) x.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid);
+  return x;
+}
 
 function cell(text, share, color) {
   const fill = el("i"); fill.style.width = Math.max(0, Math.min(1, share)) * 100 + "%"; fill.style.background = color;
@@ -185,8 +190,11 @@ $("drop").ondragleave = () => $("drop").classList.remove("over");
 $("drop").ondrop = e => { e.preventDefault(); $("drop").classList.remove("over"); addPhoto(e.dataTransfer.files[0]); };
 
 (async function wait() {
+  let s;
+  try { s = await (await fetch("/api/status")).json(); }
+  catch (e) { say(`Can't reach the container. Check that it's still running. (${e.message})`, true); }
   try {
-    const s = await (await fetch("/api/status")).json();
+    if (!s) return setTimeout(wait, 2000);
     if (s.error) { say(s.error, true); return; }
     if (s.ready) {
       ready = true; $("file").disabled = false; say("");
@@ -196,8 +204,8 @@ $("drop").ondrop = e => { e.preventDefault(); $("drop").classList.remove("over")
       return;
     }
     say("The model is loading. The first time, it downloads from Hugging Face. This page will be ready on its own.");
-  } catch { say("Can't reach the container. Check that it's still running.", true); }
-  setTimeout(wait, 2000);
+    setTimeout(wait, 2000);
+  } catch (e) { say(`Something broke on this page: ${e.message}`, true); }
 })();
 </script>
 </body>
