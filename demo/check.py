@@ -27,8 +27,8 @@ caption = samples[0]["captions"][0]
 photo = post("/api/sample/0")["photo"]
 out = post("/api/look", dict(photo=photo, caption=caption))
 assert out["words"][1:-1] == caption.split() and all(len(m) == 14 * 14 and 0 < sum(m) <= 1.001 for m in out["maps"])
-out = post("/api/guess", dict(photo=photo, caption=caption, position=2))
-print("hidden word:", caption.split()[1], out)
+out = post("/api/guess", dict(photo=photo, caption=caption, position=5))
+print("hidden word:", caption.split()[4], out)
 assert len(out["photo"]) == len(out["blank"]) == 5 and out["photo"] != out["blank"]
 
 # a sideways JPEG with a rotation flag and a HEIC, as phones make them, must score like the original photo

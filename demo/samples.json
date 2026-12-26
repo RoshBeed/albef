@@ -1,6 +1,6 @@
 [
   {"name": "Dog and sheep", "url": "http://images.cocodataset.org/val2014/COCO_val2014_000000290269.jpg",
-   "captions": ["a dog chasing sheep", "sheep chasing a dog", "a bowl of soup"]},
+   "captions": ["a black and white dog chasing sheep", "sheep chasing a black and white dog", "a bowl of soup"]},
   {"name": "Dog and geese", "url": "http://images.cocodataset.org/val2014/COCO_val2014_000000105918.jpg",
    "captions": ["a dog chasing birds", "birds chasing a dog", "a bowl of soup"]},
   {"name": "Dog, man, horse", "url": "http://images.cocodataset.org/val2014/COCO_val2014_000000079229.jpg",

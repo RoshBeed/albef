@@ -23,7 +23,7 @@ from retrieval import retrieval
 DEV = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
 # photo, right caption, the same words in the wrong order (or None)
 EXAMPLES = [
-    ("val2014/COCO_val2014_000000290269.jpg", "a dog chasing sheep", "sheep chasing a dog"),
+    ("val2014/COCO_val2014_000000290269.jpg", "a black and white dog chasing sheep", "sheep chasing a black and white dog"),
     ("val2014/COCO_val2014_000000105918.jpg", "a dog chasing birds", "birds chasing a dog"),
     ("val2014/COCO_val2014_000000079229.jpg", "a dog following a man on a horse", "a man on a horse following a dog"),
     ("val2014/COCO_val2014_000000021900.jpg", "a man riding a white horse", "a white horse riding a man"),
