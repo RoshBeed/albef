@@ -50,7 +50,7 @@ td button:focus-visible { outline:3px solid var(--caption); outline-offset:2px; 
 </head>
 <body>
 <h1>ALBEF: letting the words look at the photo</h1>
-<p>A small ALBEF gives every caption two scores. The <strong>contrastive score</strong> compares one vector for the photo with one for the caption, like CLIP. The <strong>matching score</strong> comes from the fusion encoder, where every word looks at every patch of the photo.</p>
+<p>A small ALBEF gives every caption two scores. The <strong>contrastive score</strong> compares one vector for the photo with one for the caption, like CLIP. The <strong>matching score</strong> comes from the fusion encoder, where every word looks at every patch of the photo. ALBEF also trains on a third task, <strong>guessing hidden words</strong>. That's about one word and not the whole caption, so click a word to see its guesses.</p>
 <p id="status" class="soft" role="status"></p>
 <main>
   <section>
