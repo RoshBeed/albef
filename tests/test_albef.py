@@ -1,0 +1,94 @@
+import copy
+
+import pytest
+import torch
+from transformers import BertConfig, BertForMaskedLM, ViTConfig, ViTModel
+
+from albef import ALBEF
+
+B, L, VOCAB = 6, 9, 200
+
+
+@pytest.fixture
+def model():
+    torch.manual_seed(0)
+    vit = ViTModel(ViTConfig(hidden_size=24, num_hidden_layers=2, num_attention_heads=2, intermediate_size=48,
+                             image_size=32, patch_size=8), add_pooling_layer=False)
+    bert = BertForMaskedLM(BertConfig(vocab_size=VOCAB, hidden_size=32, num_hidden_layers=4, num_attention_heads=4,
+                                      intermediate_size=64, max_position_embeddings=L))
+    return ALBEF(vit, bert, d_e=16, queue=15)
+
+
+@pytest.fixture
+def batch():
+    torch.manual_seed(1)
+    mask = torch.ones(B, L, dtype=torch.bool)
+    mask[1, 5:] = False
+    return torch.randn(B, 3, 32, 32), torch.randint(110, VOCAB, (B, L)) * mask, mask
+
+
+def test_words_see_the_photo_only_in_the_fusion_encoder(model, batch):
+    photos, tokens, mask = batch
+    m = model.eval().main
+    y, t = m.read_captions(tokens, mask)
+    z, _ = m.read_photos(photos)
+    assert t.shape == (B, 16) and not torch.allclose(m.fuse(y, z, mask), m.fuse(y, z.flip(0), mask), atol=1e-4)
+
+
+def test_padding_changes_nothing(model, batch):
+    photos, tokens, mask = batch
+    m = model.eval()
+    z, _ = m.main.read_photos(photos)
+    out = [m.match(m.main.read_captions(x, mask)[0], z, mask) for x in (tokens, tokens + 5 * ~mask)]
+    assert torch.allclose(*out, atol=1e-5)
+
+
+def test_momentum_model_follows_slowly_and_gets_no_gradient(model, batch):
+    before = copy.deepcopy(model.slow.W_i.weight)
+    with torch.no_grad():
+        model.main.W_i.weight += 1
+    sum(model(*batch)).backward()
+    assert torch.allclose(model.slow.W_i.weight, before + 0.005, atol=1e-6)
+    assert all(p.grad is None for p in model.slow.parameters())
+    assert all(p.grad is not None for p in [*model.main.parameters(), *model.itm.parameters(), model.tau])
+
+
+def test_queue_keeps_the_newest_first(model, batch):
+    for _ in range(3):
+        old = model.queue_t.clone()
+        model(*batch)
+        assert torch.equal(model.queue_t[B:], old[:-B]) and len(model.queue_t) == 15
+
+
+def test_hard_negatives_are_wrong_and_prefer_high_scores(model):
+    sim = torch.zeros(5, 5)
+    sim.fill_diagonal_(50)
+    sim[:, 2] = 8
+    drawn = torch.stack([model.hard_negatives(sim) for _ in range(200)])
+    assert (drawn != torch.arange(5)).all() and (drawn[:, [0, 1, 3, 4]] == 2).float().mean() > 0.95
+
+
+def test_masking(model):
+    tokens, mask = torch.full((400, 50), 120), torch.ones(400, 50, dtype=torch.bool)
+    mask[:, 40:] = False
+    hidden, picked = model.hide_words(tokens, mask)
+    assert not picked[:, 0].any() and not picked[:, 40:].any() and torch.equal(hidden[~picked], tokens[~picked])
+    assert abs(picked[:, 1:40].float().mean() - 0.15) < 0.02
+    assert abs((hidden[picked] == model.mask_id).float().mean() - 0.8) < 0.04
+
+
+def test_masked_word_head_shares_the_embeddings(model):
+    for m in (model.main, model.slow):
+        assert m.mlm.predictions.decoder.weight is m.embeddings.word_embeddings.weight
+    assert model.main.embeddings.word_embeddings.weight is not model.slow.embeddings.word_embeddings.weight
+
+
+def test_it_can_learn_a_batch(model, batch):
+    opt = torch.optim.AdamW(model.parameters(), lr=2e-3)
+    losses = []
+    for _ in range(150):
+        parts = model(*batch, alpha=0)
+        opt.zero_grad(); sum(parts).backward(); opt.step()
+        losses.append([p.item() for p in parts])
+    first, last = torch.tensor(losses[:10]).mean(0), torch.tensor(losses[-10:]).mean(0)
+    assert (last < 0.6 * first).all(), (first, last)
