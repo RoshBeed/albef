@@ -71,7 +71,7 @@ def photo(data):
         im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")   # phones store photos sideways
     except (UnidentifiedImageError, OSError):
         raise BadInput("That file doesn't look like a photo I can read.")
-    seen = im.resize((SIZE, SIZE), Image.BICUBIC)
+    seen = im.resize((256, 256), Image.BICUBIC).resize((SIZE, SIZE), Image.BICUBIC)      # in two steps, like COCO's
     im.thumbnail((1200, 1200))
     return dict(photo=data_url(seen, "PNG"), preview=data_url(im, "JPEG"), w=im.width, h=im.height)
 
