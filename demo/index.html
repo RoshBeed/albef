@@ -92,8 +92,13 @@ function say(text, bad) { $("status").textContent = text; $("status").className 
 
 async function post(url, body) {
   let r;
-  try { r = await fetch(url, { method: "POST", body }); }
-  catch { throw new Error("Can't reach the container. Check that it's still running."); }
+  for (let left = 3; !r; left--) {                // a phone drops requests when it locks or switches app
+    try { r = await fetch(url, { method: "POST", body }); }
+    catch {
+      if (!left) throw new Error("Can't reach the container. Check that it's still running, then reload the page.");
+      await new Promise(done => setTimeout(done, 1000));
+    }
+  }
   const out = await r.json();
   if (!r.ok) throw new Error(out.error);
   return out;

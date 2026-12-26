@@ -7,7 +7,7 @@ Settings (environment variables):
   ALBEF_MODEL  folder in that repo, one per model size
   ALBEF_DIR    a local folder made by scripts/export_hf.py, instead of Hugging Face
 """
-import base64, io, json, os, threading, time, traceback, urllib.request
+import base64, functools, io, json, os, threading, time, traceback, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -57,6 +57,11 @@ def start():
         FAILED = f"The model didn't load: {e}"
         return
     print(f"ready after {time.time() - t0:.0f}s: open http://localhost:{PORT}", flush=True)
+    for k in range(len(SAMPLES)):                 # so they open at once
+        try:
+            sample(k)
+        except OSError as e:
+            print(f"couldn't fetch the sample photo {SAMPLES[k]['name']}, will try again when it's asked for: {e}", flush=True)
 
 
 def data_url(im, kind):
@@ -76,6 +81,7 @@ def photo(data):
     return dict(photo=data_url(seen, "PNG"), preview=data_url(im, "JPEG"), w=im.width, h=im.height)
 
 
+@functools.cache                                  # COCO's server can take seconds, so each is fetched once
 def sample(k):
     with urllib.request.urlopen(SAMPLES[k]["url"], timeout=30) as r:
         return photo(r.read())
