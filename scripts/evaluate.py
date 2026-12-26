@@ -90,14 +90,16 @@ def grids(read, examples):
                 tau=read.model.tau.item())
 
 
-def inside(read, name, caption, words):
-    """For each word: the patches it looks at, and what the model guesses when it is hidden."""
-    photo = read.photos(pixels([name]))
+def inside(read, slow, name, caption, words):
+    """For each word: the patches it looks at, and what the main and the momentum model guess when it is hidden."""
+    photo, photo_m = read.photos(pixels([name])), slow.photos(pixels([name]))
     tokens, maps = read.attention(photo, caption)
-    out = dict(photo=name, caption=caption, tokens=tokens, attention=maps.tolist(), hidden={})
+    out = dict(photo=name, caption=caption, tokens=tokens, attention=maps.tolist(),
+               photo_attention=read.photo_attention(pixels([name])).tolist(), hidden={})
     for word in words:
         k = tokens.index(word)
-        out["hidden"][word] = dict(with_photo=read.guess(photo, caption, k), blank_photo=read.guess(read.blank(), caption, k))
+        out["hidden"][word] = dict(with_photo=read.guess(photo, caption, k), blank_photo=read.guess(read.blank(), caption, k),
+                                   momentum_with_photo=slow.guess(photo_m, caption, k))
     return out
 
 
@@ -122,7 +124,7 @@ def soft_target(model, tokenizer, rows, seed=0, batch=128):
 @torch.no_grad()
 def main(name="tiny"):
     model, tokenizer, run = restore(name)
-    read = Reader(model, tokenizer)
+    read, slow = Reader(model, tokenizer), Reader(model, tokenizer, momentum=True)
     test, val = load_split("test"), load_split("val")
     n = 1000
     chance = {}
@@ -133,8 +135,8 @@ def main(name="tiny"):
                retrieval=dict(photos=n, chance=chance, **retrieval(model, tokenizer, test[:n], DEV)),
                word_order=word_order(read, test + val[1000:]),
                grids=grids(read, EXAMPLES),
-               inside=[inside(read, *EXAMPLES[0][:2], ["dog", "chasing", "sheep"]),
-                       inside(read, *EXAMPLES[3][:2], ["man", "riding", "white", "horse"])],
+               inside=[inside(read, slow, *EXAMPLES[0][:2], ["dog", "chasing", "sheep"]),
+                       inside(read, slow, *EXAMPLES[3][:2], ["man", "riding", "white", "horse"])],
                soft_target=soft_target(model, tokenizer, test))
     print(json.dumps(out["retrieval"], indent=1), {k: v for k, v in out["word_order"].items() if k != "sample"})
     for photo, itc, itm in zip(EXAMPLES, out["grids"]["itc"], out["grids"]["itm"]):
