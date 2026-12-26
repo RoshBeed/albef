@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.DS_Store
+.env*
+!.env.schema
+
+# downloaded or generated: COCO's photos and captions, and the trained weights
+data/
+wandb/
