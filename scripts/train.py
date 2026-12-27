@@ -7,7 +7,7 @@ Keeps the epoch with the best validation recall. Writes data/coco/runs/NAME/: mo
 every step's losses, every epoch's validation recall). If it stops early, the same command carries on from its last
 checkpoint, which it deletes when it's done.
 """
-import argparse, json, math, os, sys, time
+import argparse, json, math, os, sys, time, uuid
 from pathlib import Path
 
 import torch
@@ -64,13 +64,17 @@ def weights(model):
 
 
 def save_checkpoint(path, model, opt, schedule, **progress):
-    """Small enough for a nearly full disk: Adam's averages and the momentum model don't need all their digits."""
+    """In half precision, to fit on a nearly full disk. If it still doesn't fit, training goes on with the old one."""
     state = opt.state_dict()
     state["state"] = {k: {n: v.detach().cpu().bfloat16() if v.dim() else v for n, v in s.items()} for k, s in state["state"].items()}
-    kept = {k: v.half() if k.startswith("slow.") else v for k, v in weights(model).items()}
+    kept = {k: v.half() if v.dim() else v for k, v in weights(model).items()}
     part = path.with_suffix(".part")
-    torch.save(dict(model=kept, opt=state, schedule=schedule.state_dict(), **progress), part)
-    os.replace(part, path)                                            # so a crash while saving keeps the old one
+    try:
+        torch.save(dict(model=kept, opt=state, schedule=schedule.state_dict(), **progress), part)
+        os.replace(part, path)                                        # so a crash while saving keeps the old one
+    except (OSError, RuntimeError) as e:                              # torch raises either when the disk is full
+        part.unlink(missing_ok=True)
+        print(f"WARNING: no checkpoint at step {progress['step']}: {e}", flush=True)
 
 
 def load_checkpoint(path, model, opt, schedule):
@@ -103,7 +107,7 @@ def main(a):
                 "parameters": sum(p.numel() for p in [*model.main.parameters(), *model.itm.parameters()])}
     print(settings, flush=True)
     checkpoint = out / "checkpoint.pt"
-    at = dict(step=0, minutes=0.0, history=[], epochs=[], best=-1, best_epoch=0, wandb_id=wandb.util.generate_id())
+    at = dict(step=0, minutes=0.0, history=[], epochs=[], best=-1, best_epoch=0, wandb_id=uuid.uuid4().hex[:8])
     if checkpoint.exists():
         at = load_checkpoint(checkpoint, model, opt, schedule)
         torch.manual_seed(a.seed + at["step"])
