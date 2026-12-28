@@ -4,7 +4,7 @@ from test_albef import batch, model  # noqa: F401
 from transformers import BertConfig
 from transformers.models.bert.modeling_bert import BertLayer
 
-from albef import FusionLayer
+from albef import MultimodalLayer
 from reader import Reader
 
 
@@ -17,7 +17,7 @@ def test_maps_add_up_and_the_momentum_reader_uses_the_momentum_model(model, batc
     photos, tokens, mask = batch
     monkeypatch.setattr("reader.GRID", 4)
     with torch.no_grad():
-        for p in model.slow.parameters():
+        for p in model.momentum_model.parameters():
             p.add_(0.05 * torch.randn_like(p))
     read, slow = Reader(model, Words()), Reader(model, Words(), momentum=True)
     for r in (read, slow):
@@ -37,9 +37,9 @@ def test_evidence_uses_the_models_own_attention(model, batch, monkeypatch):
     read = Reader(model, Words())
     monkeypatch.setattr(read, "captions", lambda texts: (tokens[:1], mask[:1]))
     photo = read.photos(photos[:1])
-    layer, y = model.main.fusion[-1], read.encoders.read_captions(tokens[:1], mask[:1])[0]
-    for a, b in zip(layer.with_weights(y, photo[0], mask[:1, None, None]),
-                    layer(y, photo[0], mask[:1, None, None], need_weights=True)):
+    layer, w = model.base_model.multimodal_encoder[-1], read.encoders.encode_text(tokens[:1], mask[:1])[0]
+    for a, b in zip(layer.with_weights(w, photo[0], mask[:1, None, None]),
+                    layer(w, photo[0], mask[:1, None, None], need_weights=True)):
         assert torch.allclose(a, b, atol=1e-5)
     words, maps = read.evidence(photo, "")
     assert maps.shape == (len(words), 4, 4) and (maps >= 0).all() and maps.sum() > 0
@@ -49,7 +49,7 @@ def test_evidence_uses_the_models_own_attention(model, batch, monkeypatch):
 @pytest.mark.parametrize("d_img", [32, 48])                                # as wide as the words (DeiT-base), or not
 def test_with_weights_matches_the_layer_whatever_the_photos_width(d_img):
     config = BertConfig(hidden_size=32, num_attention_heads=4, intermediate_size=64, attn_implementation="eager")
-    layer = FusionLayer(BertLayer(config), d_img, config).eval()
-    y, z, mask = torch.randn(2, 5, 32), torch.randn(2, 17, d_img), torch.ones(2, 1, 1, 5, dtype=torch.bool)
-    for a, b in zip(layer.with_weights(y, z, mask), layer(y, z, mask, need_weights=True)):
+    layer = MultimodalLayer(BertLayer(config), d_img, config).eval()
+    w, v, mask = torch.randn(2, 5, 32), torch.randn(2, 17, d_img), torch.ones(2, 1, 1, 5, dtype=torch.bool)
+    for a, b in zip(layer.with_weights(w, v, mask), layer(w, v, mask, need_weights=True)):
         assert torch.allclose(a, b, atol=1e-5)

@@ -15,7 +15,7 @@ from safetensors.torch import load_file
 from transformers import AutoTokenizer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from albef import load
+from albef import load, paper_names
 from data import COCO, load_split, open_photo, whole_photo
 from reader import Reader
 from retrieval import retrieval
@@ -39,7 +39,7 @@ def restore(name):
     run = json.loads((COCO / "runs" / name / "run.json").read_text())
     s = run["settings"]
     model = load(s["image_model"], s["text_model"], pretrained=False, queue=1)
-    missing, unexpected = model.load_state_dict(load_file(COCO / "runs" / name / "model.safetensors"), strict=False)
+    missing, unexpected = model.load_state_dict(paper_names(load_file(COCO / "runs" / name / "model.safetensors")), strict=False)
     assert not unexpected and all(k.startswith("queue") or "decoder.weight" in k for k in missing), (missing, unexpected)
     return model.to(DEV).eval(), AutoTokenizer.from_pretrained(s["text_model"]), run
 
@@ -82,9 +82,9 @@ def grids(read, examples):
     """Every example photo against every example caption, then against the swapped ones."""
     names, right, swapped = zip(*examples)
     texts = list(right) + [c for c in swapped if c]
-    z, i = read.photos(pixels(names))
+    v, i = read.photos(pixels(names))
     n = len(names)
-    itc, itm = (torch.stack(x, 1).cpu() for x in zip(*[read.scores((z, i), [t] * n) for t in texts]))
+    itc, itm = (torch.stack(x, 1).cpu() for x in zip(*[read.scores((v, i), [t] * n) for t in texts]))
     odds = (itc[:, :n] / read.model.tau.item()).masked_fill(torch.eye(n, dtype=torch.bool), -torch.inf).softmax(-1)
     return dict(photos=names, captions=texts, itc=itc.tolist(), itm=itm.tolist(), hard_negative_odds=odds.tolist(),
                 tau=read.model.tau.item())
@@ -108,8 +108,8 @@ def soft_target(model, tokenizer, rows, seed=0, batch=128):
     pick = random.Random(seed).sample(rows, batch)
     names, captions = [n for n, _ in pick], [c[0] for _, c in pick]
     x = tokenizer(captions, padding=True, truncation=True, max_length=30, return_tensors="pt").to(DEV)
-    i = model.slow.read_photos(pixels(names).to(DEV))[1]
-    t = model.slow.read_captions(x.input_ids, x.attention_mask.bool())[1]
+    i = model.momentum_model.encode_images(pixels(names).to(DEV))[1]
+    t = model.momentum_model.encode_text(x.input_ids, x.attention_mask.bool())[1]
     p = (i @ t.T / model.tau).softmax(-1).cpu()
     label = torch.eye(batch)
     k = torch.minimum(p.diagonal(), p.masked_fill(label.bool(), 0).max(1).values).argmax().item()

@@ -7,13 +7,13 @@ SIZE, GRID = 224, 14
 class Reader:
     def __init__(self, model, tokenizer, momentum=False):
         self.model, self.tokenizer = model.eval(), tokenizer
-        self.encoders = model.slow if momentum else model.main
+        self.encoders = model.momentum_model if momentum else model.base_model
         self.device = model.tau.device
 
     @torch.no_grad()
     def photos(self, pixels):
-        """The fusion encoder's view of each photo ([CLS] and every patch), and the one vector ITC uses."""
-        return self.encoders.read_photos(pixels.to(self.device))
+        """The multimodal encoder's view of each photo ([CLS] and every patch), and the one vector ITC uses."""
+        return self.encoders.encode_images(pixels.to(self.device))
 
     def blank(self, n=1):
         return self.photos(torch.zeros(n, 3, SIZE, SIZE))
@@ -25,20 +25,20 @@ class Reader:
     @torch.no_grad()
     def scores(self, photo, texts):
         """Photo k with caption k: the ITC cosine, and the ITM probability that they match."""
-        z, i = photo
+        v, i = photo
         tokens, mask = self.captions(texts)
-        y, t = self.encoders.read_captions(tokens, mask)
-        return (i * t).sum(-1), self.model.itm(self.encoders.fuse(y, z, mask)[:, 0]).softmax(-1)[:, 1]
+        w, t = self.encoders.encode_text(tokens, mask)
+        return (i * t).sum(-1), self.model.itm(self.encoders.fuse(w, v, mask)[:, 0]).softmax(-1)[:, 1]
 
     @torch.no_grad()
     def attention(self, photo, text):
         """The caption's tokens, and how much each takes from each patch: (layer, token, 14, 14), averaged over heads."""
         tokens, mask = self.captions([text])
-        y, _ = self.encoders.read_captions(tokens, mask)
+        w, _ = self.encoders.encode_text(tokens, mask)
         maps = []
-        for layer in self.encoders.fusion:
-            y, w = layer(y, photo[0], mask[:, None, None], need_weights=True)
-            maps.append(w[0].mean(0)[:, 1:].reshape(-1, GRID, GRID))         # without the photo's own [CLS]
+        for layer in self.encoders.multimodal_encoder:
+            w, weights = layer(w, photo[0], mask[:, None, None], need_weights=True)
+            maps.append(weights[0].mean(0)[:, 1:].reshape(-1, GRID, GRID))         # without the photo's own [CLS]
         return self.tokenizer.convert_ids_to_tokens(tokens[0]), torch.stack(maps)
 
     def evidence(self, photo, text):
@@ -49,24 +49,24 @@ class Reader:
         """
         tokens, mask = self.captions([text])
         n, every = tokens.shape[1], torch.arange(tokens.shape[1], device=self.device)
-        hidden, mask, z = tokens.repeat(n, 1), mask.expand(n, -1), photo[0].expand(n, -1, -1)
-        hidden[every, every] = self.model.mask_id                           # row k hides token k
-        *early, last = self.encoders.fusion
+        masked, mask, v = tokens.repeat(n, 1), mask.expand(n, -1), photo[0].expand(n, -1, -1)
+        masked[every, every] = self.model.mask_id                           # row k hides token k
+        *early, last = self.encoders.multimodal_encoder
         with torch.no_grad():
-            y, _ = self.encoders.read_captions(hidden, mask)
+            w, _ = self.encoders.encode_text(masked, mask)
             for layer in early:
-                y, _ = layer(y, z, mask[:, None, None])
+                w, _ = layer(w, v, mask[:, None, None])
         with torch.enable_grad():
-            y, w = last.with_weights(y, z, mask[:, None, None])
-            right = self.encoders.mlm(y[every, every]).log_softmax(-1)[every, tokens[0]].sum()
-            slope, = torch.autograd.grad(right, w)
-        maps = (w * slope.clamp(min=0)).detach()[every, :, every, 1:].mean(1)
+            w, weights = last.with_weights(w, v, mask[:, None, None])
+            right = self.encoders.mlm(w[every, every]).log_softmax(-1)[every, tokens[0]].sum()
+            slope, = torch.autograd.grad(right, weights)
+        maps = (weights * slope.clamp(min=0)).detach()[every, :, every, 1:].mean(1)
         return self.tokenizer.convert_ids_to_tokens(tokens[0]), maps.reshape(n, GRID, GRID)
 
     @torch.no_grad()
     def photo_attention(self, pixels):
         """How much the photo's own [CLS] takes from each patch, in the image encoder's last layer. No caption involved."""
-        vit = self.encoders.image
+        vit = self.encoders.image_encoder
         vit.set_attn_implementation("eager")                                # the fast version doesn't return its weights
         w = vit(pixel_values=pixels.to(self.device), output_attentions=True).attentions[-1]
         vit.set_attn_implementation("sdpa")
@@ -78,6 +78,6 @@ class Reader:
         tokens, mask = self.captions([text])
         where = torch.zeros_like(mask)
         where[0, position] = True
-        hidden = tokens.masked_fill(where, self.model.mask_id)
-        p, ids = self.model.guess_words(self.encoders, hidden, mask, photo[0], where)[0].softmax(-1).topk(k)
+        masked = tokens.masked_fill(where, self.model.mask_id)
+        p, ids = self.model.predict_words(self.encoders, masked, mask, photo[0], where)[0].softmax(-1).topk(k)
         return list(zip(self.tokenizer.convert_ids_to_tokens(ids), p.tolist()))

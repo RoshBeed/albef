@@ -59,7 +59,7 @@ def main(a):
     schedule = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(
         (s + 1) / a.warmup, 0.1 + 0.9 * (1 + math.cos(math.pi * s / steps)) / 2))
     settings = {**vars(a), "photos": len(train), "steps": steps,
-                "parameters": sum(p.numel() for p in [*model.main.parameters(), *model.itm.parameters()])}
+                "parameters": sum(p.numel() for p in [*model.base_model.parameters(), *model.itm.parameters()])}
     print(settings, flush=True)
     log = wandb.init(project="albef", name=a.name, config=settings, settings=PRIVATE)
 
@@ -90,7 +90,7 @@ def main(a):
         if score > best:
             best = score
             keep = {k: v.detach().cpu().contiguous().clone() for k, v in model.state_dict().items()
-                    if k.startswith(("main.", "slow.", "itm.")) or k == "tau"}
+                    if k.startswith(("base_model.", "momentum_model.", "itm.")) or k == "tau"}
             keep = {k: v for k, v in keep.items() if "predictions.decoder.weight" not in k}      # same as the embeddings
             save_file(keep, out / "model.safetensors")
             best_epoch = epoch + 1

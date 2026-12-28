@@ -4,7 +4,7 @@ The first run downloads the trained model from Hugging Face into /models. Photos
 
 Settings (environment variables):
   ALBEF_REPO   Hugging Face repo with the trained weights
-  ALBEF_MODEL  folder in that repo, one per model size
+  ALBEF_MODEL  folder in that repo: base (full size) or tiny
   ALBEF_DIR    a local folder made by scripts/export_hf.py, instead of Hugging Face
 """
 import base64, functools, io, json, os, threading, time, traceback, urllib.request
@@ -18,7 +18,7 @@ from pillow_heif import register_heif_opener
 from safetensors.torch import load_file
 from transformers import AutoTokenizer
 
-from albef import load
+from albef import load, paper_names
 from data import whole_photo
 from reader import SIZE, Reader
 
@@ -46,9 +46,9 @@ def start():
     try:
         folder = os.environ.get("ALBEF_DIR") or f"{snapshot_download(REPO, allow_patterns=f'{MODEL}/*')}/{MODEL}"
         model = load(f"{folder}/image", f"{folder}/text", pretrained=False, queue=1)
-        missing, unexpected = model.load_state_dict(load_file(f"{folder}/model.safetensors"), strict=False)
+        missing, unexpected = model.load_state_dict(paper_names(load_file(f"{folder}/model.safetensors")), strict=False)
         # only training needs the momentum model and the queue, and the word guesses share the embeddings' weights
-        lost = [k for k in missing if not k.startswith(("slow.", "queue_")) and "decoder.weight" not in k]
+        lost = [k for k in missing if not k.startswith(("momentum_model.", "queue_")) and "decoder.weight" not in k]
         if lost or unexpected:
             raise RuntimeError(f"the weights don't fit the model: {lost + unexpected}")
         ALBEF = Reader(model, AutoTokenizer.from_pretrained(f"{folder}/text"))
@@ -104,9 +104,9 @@ def read_captions(captions):
 
 def compare(body):
     captions = read_captions(body["captions"])
-    z, i = read_photo(body)
+    v, i = read_photo(body)
     n = len(captions)
-    itc, itm = ALBEF.scores((z.expand(n, -1, -1), i.expand(n, -1)), captions)
+    itc, itm = ALBEF.scores((v.expand(n, -1, -1), i.expand(n, -1)), captions)
     return [dict(text=c, itc=a, itm=b) for c, a, b in zip(captions, itc.tolist(), itm.tolist())]
 
 
