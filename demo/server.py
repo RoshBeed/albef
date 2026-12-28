@@ -25,7 +25,7 @@ from reader import SIZE, Reader
 register_heif_opener()                            # iPhone photos
 
 REPO = os.environ.get("ALBEF_REPO", "roshbeed/albef")
-MODEL = os.environ.get("ALBEF_MODEL", "tiny")
+MODEL = os.environ.get("ALBEF_MODEL", "base")
 PORT = int(os.environ.get("PORT", 8000))
 MAX_BYTES = 60_000_000
 MAX_CAPTIONS, MAX_CHARS = 10, 200
