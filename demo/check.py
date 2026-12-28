@@ -19,14 +19,15 @@ def post(path, body=b""):
 samples = json.load(urllib.request.urlopen(f"{URL}/api/status"))["samples"]
 for k, s in enumerate(samples):
     photo = post(f"/api/sample/{k}")["photo"]
-    right, swapped, soup = post("/api/compare", dict(photo=photo, captions=s["captions"]))
-    print(s["name"], [(r["text"], round(r["itc"], 3), round(r["itm"], 3)) for r in (right, swapped, soup)])
-    assert right["itc"] > soup["itc"] and right["itm"] > soup["itm"]      # the right order is not checked: see the README
+    out = post("/api/compare", dict(photo=photo, captions=s["captions"] + ["a bowl of soup"]))
+    print(s["name"], [(r["text"], round(r["itc"], 3), round(r["itm"], 3)) for r in out])
+    right, soup = out[0], out[-1]
+    assert right["itc"] > soup["itc"] and right["itm"] > soup["itm"]      # captions with one detail changed aren't checked: small models miss some
 
 caption = samples[0]["captions"][0]
 photo = post("/api/sample/0")["photo"]
 out = post("/api/look", dict(photo=photo, caption=caption))
-assert out["words"][1:-1] == caption.split() and all(len(m) == 14 * 14 and 0 < sum(m) <= 1.001 for m in out["maps"])
+assert "".join(out["words"][1:-1]).replace("##", "") == caption.replace(" ", "") and all(len(m) == 14 * 14 and min(m) >= 0 and max(m) == 1 for m in out["maps"][1:-1])
 out = post("/api/guess", dict(photo=photo, caption=caption, position=5))
 print("hidden word:", caption.split()[4], out)
 assert len(out["photo"]) == len(out["blank"]) == 5 and out["photo"] != out["blank"]

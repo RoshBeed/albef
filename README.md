@@ -78,9 +78,9 @@ The rest is in [`albef.py`](albef.py), and the training loop is in [`scripts/tra
 docker run --rm -p 8000:8000 roshb/albef
 ```
 
-Then open http://localhost:8000. It scores your captions both ways, shows which patches a word looks at, and guesses the word when it's hidden.
+Then open http://localhost:8000. It scores your captions both ways, guesses a word when it's hidden, and shows which patches helped it guess that word.
 
-![The demo on a photo of a dog chasing sheep. The word dog looks at the dog.](figs/demo-dog.png)
+![The demo on a photo of a dog chasing sheep. The patches that helped it guess the hidden word dog are on the dog.](figs/demo-dog.png)
 
 ## How well does it work?
 
@@ -104,4 +104,4 @@ uv run python scripts/train.py --name base --image-model facebook/deit-base-patc
 
 ## Licence
 
-[MIT](LICENSE) for the code. COCO and the pre-trained encoders have their own licences. The photo of the dog and the sheep is by [Elsie esq.](https://www.flickr.com/photos/elsie/6090229207/), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), shown here with the model's attention drawn over it.
+[MIT](LICENSE) for the code. COCO and the pre-trained encoders have their own licences. The photo of the dog and the sheep is by [Elsie esq.](https://www.flickr.com/photos/elsie/6090229207/), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), shown here with the model's highlights drawn over it.

@@ -41,6 +41,28 @@ class Reader:
             maps.append(w[0].mean(0)[:, 1:].reshape(-1, GRID, GRID))         # without the photo's own [CLS]
         return self.tokenizer.convert_ids_to_tokens(tokens[0]), torch.stack(maps)
 
+    def evidence(self, photo, text):
+        """The caption's tokens, and the patches that help guess each one when it's hidden: (token, 14, 14).
+
+        Grad-CAM, as in the ALBEF paper: the last layer's attention, times how much more likely the word gets when the
+        attention goes up. Attention alone also shows patches the word looks at without using them.
+        """
+        tokens, mask = self.captions([text])
+        n, every = tokens.shape[1], torch.arange(tokens.shape[1], device=self.device)
+        hidden, mask, z = tokens.repeat(n, 1), mask.expand(n, -1), photo[0].expand(n, -1, -1)
+        hidden[every, every] = self.model.mask_id                           # row k hides token k
+        *early, last = self.encoders.fusion
+        with torch.no_grad():
+            y, _ = self.encoders.read_captions(hidden, mask)
+            for layer in early:
+                y, _ = layer(y, z, mask[:, None, None])
+        with torch.enable_grad():
+            y, w = last.with_weights(y, z, mask[:, None, None])
+            right = self.encoders.mlm(y[every, every]).log_softmax(-1)[every, tokens[0]].sum()
+            slope, = torch.autograd.grad(right, w)
+        maps = (w * slope.clamp(min=0)).detach()[every, :, every, 1:].mean(1)
+        return self.tokenizer.convert_ids_to_tokens(tokens[0]), maps.reshape(n, GRID, GRID)
+
     @torch.no_grad()
     def photo_attention(self, pixels):
         """How much the photo's own [CLS] takes from each patch, in the image encoder's last layer. No caption involved."""

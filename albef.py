@@ -31,6 +31,20 @@ class FusionLayer(nn.Module):
         y = self.norm(y + self.drop(looked))                                              # words look at patches
         return self.layer.feed_forward_chunk(y), weights
 
+    def with_weights(self, y, z, mask):
+        """The same, but the output depends on the weights it returns, so they can have gradients. No dropout."""
+        c = self.cross
+        y = self.layer.attention(y, mask)[0]
+        # PyTorch keeps the three in one matrix when words and patches are the same size
+        three = c.q_proj_weight, c.k_proj_weight, c.v_proj_weight
+        W_q, W_k, W_v = three if c.in_proj_weight is None else c.in_proj_weight.chunk(3)
+        b_q, b_k, b_v = c.in_proj_bias.chunk(3)
+        q, k, v = (F.linear(x, W, b).unflatten(-1, (c.num_heads, -1)).transpose(1, 2)
+                   for x, W, b in ((y, W_q, b_q), (z, W_k, b_k), (z, W_v, b_v)))
+        weights = (q @ k.transpose(-1, -2) / q.shape[-1] ** 0.5).softmax(-1)
+        y = self.norm(y + c.out_proj((weights @ v).transpose(1, 2).flatten(2)))
+        return self.layer.feed_forward_chunk(y), weights
+
 
 class Encoders(nn.Module):
     """Everything the momentum model keeps a copy of. BERT is split: the first half reads, the second half fuses."""
