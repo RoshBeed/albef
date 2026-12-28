@@ -4,7 +4,7 @@ import pytest
 import torch
 from transformers import BertConfig, BertForMaskedLM, ViTConfig, ViTModel
 
-from albef import ALBEF
+from albef import ALBEF, paper_names
 
 B, L, VOCAB = 6, 9, 200
 
@@ -29,28 +29,28 @@ def batch():
 
 def test_words_see_the_photo_only_in_the_fusion_encoder(model, batch):
     photos, tokens, mask = batch
-    m = model.eval().main
-    y, t = m.read_captions(tokens, mask)
-    z, _ = m.read_photos(photos)
-    assert t.shape == (B, 16) and not torch.allclose(m.fuse(y, z, mask), m.fuse(y, z.flip(0), mask), atol=1e-4)
+    m = model.eval().base_model
+    w, t = m.encode_text(tokens, mask)
+    v, _ = m.encode_images(photos)
+    assert t.shape == (B, 16) and not torch.allclose(m.fuse(w, v, mask), m.fuse(w, v.flip(0), mask), atol=1e-4)
 
 
 def test_padding_changes_nothing(model, batch):
     photos, tokens, mask = batch
     m = model.eval()
-    z, _ = m.main.read_photos(photos)
-    out = [m.match(m.main.read_captions(x, mask)[0], z, mask) for x in (tokens, tokens + 5 * ~mask)]
+    v, _ = m.base_model.encode_images(photos)
+    out = [m.match(m.base_model.encode_text(x, mask)[0], v, mask) for x in (tokens, tokens + 5 * ~mask)]
     assert torch.allclose(*out, atol=1e-5)
 
 
 def test_momentum_model_follows_slowly_and_gets_no_gradient(model, batch):
-    before = copy.deepcopy(model.slow.W_i.weight)
+    before = copy.deepcopy(model.momentum_model.g_v.weight)
     with torch.no_grad():
-        model.main.W_i.weight += 1
+        model.base_model.g_v.weight += 1
     sum(model(*batch)).backward()
-    assert torch.allclose(model.slow.W_i.weight, before + 0.005, atol=1e-6)
-    assert all(p.grad is None for p in model.slow.parameters())
-    assert all(p.grad is not None for p in [*model.main.parameters(), *model.itm.parameters(), model.tau])
+    assert torch.allclose(model.momentum_model.g_v.weight, before + 0.005, atol=1e-6)
+    assert all(p.grad is None for p in model.momentum_model.parameters())
+    assert all(p.grad is not None for p in [*model.base_model.parameters(), *model.itm.parameters(), model.tau])
 
 
 def test_queue_keeps_the_newest_first(model, batch):
@@ -71,16 +71,16 @@ def test_hard_negatives_are_wrong_and_prefer_high_scores(model):
 def test_masking(model):
     tokens, mask = torch.full((400, 50), 120), torch.ones(400, 50, dtype=torch.bool)
     mask[:, 40:] = False
-    hidden, picked = model.hide_words(tokens, mask)
-    assert not picked[:, 0].any() and not picked[:, 40:].any() and torch.equal(hidden[~picked], tokens[~picked])
+    masked, picked = model.mask_words(tokens, mask)
+    assert not picked[:, 0].any() and not picked[:, 40:].any() and torch.equal(masked[~picked], tokens[~picked])
     assert abs(picked[:, 1:40].float().mean() - 0.15) < 0.02
-    assert abs((hidden[picked] == model.mask_id).float().mean() - 0.8) < 0.04
+    assert abs((masked[picked] == model.mask_id).float().mean() - 0.8) < 0.04
 
 
 def test_masked_word_head_shares_the_embeddings(model):
-    for m in (model.main, model.slow):
+    for m in (model.base_model, model.momentum_model):
         assert m.mlm.predictions.decoder.weight is m.embeddings.word_embeddings.weight
-    assert model.main.embeddings.word_embeddings.weight is not model.slow.embeddings.word_embeddings.weight
+    assert model.base_model.embeddings.word_embeddings.weight is not model.momentum_model.embeddings.word_embeddings.weight
 
 
 def test_it_can_learn_a_batch(model, batch):
@@ -92,3 +92,17 @@ def test_it_can_learn_a_batch(model, batch):
         losses.append([p.item() for p in parts])
     first, last = torch.tensor(losses[:10]).mean(0), torch.tensor(losses[-10:]).mean(0)
     assert (last < 0.6 * first).all(), (first, last)
+
+
+def test_weights_saved_under_the_old_names_still_load(model):
+    now = model.state_dict()
+    model_names = {"base_model": "main", "momentum_model": "slow"}
+    part_names = {"image_encoder": "image", "text_encoder": "text", "multimodal_encoder": "fusion", "g_v": "W_i", "g_w": "W_t"}
+    old = {}
+    for k, v in now.items():
+        top, _, rest = k.partition(".")
+        if top in model_names:
+            part, _, rest = rest.partition(".")
+            k = f"{model_names[top]}.{part_names.get(part, part)}.{rest}"
+        old[k] = v
+    assert old.keys() != now.keys() and paper_names(old).keys() == now.keys() and paper_names(now).keys() == now.keys()
