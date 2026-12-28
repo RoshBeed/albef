@@ -112,8 +112,9 @@ def compare(body):
 
 def look(body):
     [caption] = read_captions([body["caption"]])
-    words, maps = ALBEF.attention(read_photo(body), caption)
-    return dict(words=words, maps=[[round(v, 5) for v in m.flatten().tolist()] for m in maps[-1]])   # the last layer
+    words, maps = ALBEF.evidence(read_photo(body), caption)
+    maps = maps / maps.amax((1, 2), keepdim=True).clamp(min=1e-12)           # the page only compares patches of one word
+    return dict(words=words, maps=[[round(v, 4) for v in m.flatten().tolist()] for m in maps])
 
 
 def guess(body):
